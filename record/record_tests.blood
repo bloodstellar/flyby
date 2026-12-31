@@ -1,0 +1,18 @@
+namespace record
+
+test "a count is eight bytes, and comes back from them" {
+  assert Count { total: 0x0102030405060708 }.to_state()[..] == [1, 2, 3, 4, 5, 6, 7, 8]
+  for total in [0u64, 123, std.u64.MAX] {
+    let count = Count { total }
+    assert Count.from_state(count.to_state()[..]) == .Some(count)
+  }
+  assert Count.from_state([0, 0, 0, 0, 0, 0, 0]) == .None
+  assert Count.from_state([0, 0, 0, 0, 0, 0, 0, 0, 0]) == .None
+}
+
+test "a count only goes up or stays" {
+  let seven = Count { total: 7 }
+  assert Count { total: 8 }.can_follow(seven)
+  assert seven.can_follow(seven)
+  assert !Count { total: 6 }.can_follow(seven)
+}

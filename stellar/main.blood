@@ -1,0 +1,153 @@
+namespace stellar_counter
+
+@derive(stellar.sdk.Failure, Copy)
+pub enum Error {
+  /// The count is away on a session.
+  Delegated
+  BadState
+  NotAllowed
+  /// The owner has not chosen a session yet.
+  NoSession
+  GoesDown
+}
+
+@derive(stellar.sdk.Value, Copy)
+pub struct Count { pub total: u64 }
+
+/// A count for everyone, which can go to a session of Flyby and come home. The functions
+/// are those of Flyby's own counter.
+@derive(stellar.sdk.Contract)
+pub service Counter {
+  fn constructor(hub: stellar.sdk.Address, owner: stellar.sdk.Address)
+
+  /// Chooses where counts go: the operator, and the contract on its session that runs them.
+  fn set_session(operator: u32, engine_app: stellar.sdk.Bytes32)
+
+  fn increment(user: stellar.sdk.Address) -> u64 fails { Error }
+
+  /// Hands the count to a session, where `player` may add to it.
+  fn delegate(user: stellar.sdk.Address, player: stellar.sdk.Bytes32) -> u64 fails { Error }
+
+  fn request_undelegation(user: stellar.sdk.Address) -> u32
+
+  fn rollback(user: stellar.sdk.Address) -> u64 fails { Error }
+
+  /// The count on Stellar: the last committed one while it is on a session.
+  fn record(user: stellar.sdk.Address) -> Count fails { Error }
+
+  fn count(user: stellar.sdk.Address) -> u64 fails { Error }
+
+  fn high_score() -> u64
+
+  /// The rule that Stellar holds a session to: a count never goes down.
+  fn flyby_check(key: stellar.sdk.Bytes, old: stellar.sdk.Bytes, new: stellar.sdk.Bytes) fails { Error }
+
+  fn flyby_undelegate(key: stellar.sdk.Bytes, state: stellar.sdk.Bytes) fails { Error }
+
+  fn flyby_action(app: stellar.sdk.Address, data: stellar.sdk.Bytes) fails { Error }
+}
+
+const HUB: stellar.sdk.Item<stellar.sdk.Address> = stellar.sdk.Item.instance("Hub")
+const OWNER: stellar.sdk.Item<stellar.sdk.Address> = stellar.sdk.Item.instance("Owner")
+const SESSION: stellar.sdk.Item<(u32, stellar.sdk.Bytes32)> = stellar.sdk.Item.instance("Session")
+const HIGH_SCORE: stellar.sdk.Item<u64> = stellar.sdk.Item.instance("HighScore")
+const COUNTS: stellar.sdk.Table<stellar.sdk.Address, Count> = stellar.sdk.Table.persistent("Count")
+
+// 30 days, as a ledger is made about every five seconds
+const MONTH: u32 = 518_400
+
+pub layer Counter.Live: Counter needs { stellar.sdk.Env, stellar.sdk.Ledger, stellar.sdk.Storage, stellar.sdk.Auth, stellar.sdk.Calls } {
+  fn constructor(hub: stellar.sdk.Address, owner: stellar.sdk.Address) {
+    HUB.put(hub)
+    OWNER.put(owner)
+  }
+
+  fn set_session(operator: u32, engine_app: stellar.sdk.Bytes32) {
+    OWNER.read().require_auth()
+    SESSION.put((operator, engine_app))
+  }
+
+  fn increment(user: stellar.sdk.Address) -> u64 fails { Error } {
+    user.require_auth()
+    if away(user) is .Some(_) { fail .Delegated }
+    let total = kept(user) + 1
+    COUNTS.put(user, Count { total })
+    total
+  }
+
+  fn delegate(user: stellar.sdk.Address, player: stellar.sdk.Bytes32) -> u64 fails { Error } {
+    user.require_auth()
+    let (operator, engine_app) = SESSION.get() ?? fail .NoSession
+    let state = stellar.sdk.Bytes.new(record.Count { total: kept(user) }.to_state())
+    provide { Hub.At(hub()) } { Hub.delegate_checked(stellar.sdk.Ledger.contract(), stellar.sdk.to_xdr(user), state, operator, engine_app, player.bytes()) }
+  }
+
+  fn request_undelegation(user: stellar.sdk.Address) -> u32 {
+    user.require_auth()
+    provide { Hub.At(hub()) } { Hub.request_undelegation(stellar.sdk.Ledger.contract(), stellar.sdk.to_xdr(user)) }
+  }
+
+  fn rollback(user: stellar.sdk.Address) -> u64 fails { Error } {
+    user.require_auth()
+    let state = provide { Hub.At(hub()) } { Hub.rollback(stellar.sdk.Ledger.contract(), stellar.sdk.to_xdr(user)) }
+    let total = decode(state)?.total
+    COUNTS.put(user, Count { total })
+    total
+  }
+
+  fn record(user: stellar.sdk.Address) -> Count fails { Error } { Count { total: total_of(user)? } }
+
+  fn count(user: stellar.sdk.Address) -> u64 fails { Error } { total_of(user)? }
+
+  fn high_score() -> u64 { HIGH_SCORE.get() ?? 0 }
+
+  fn flyby_check(key: stellar.sdk.Bytes, old: stellar.sdk.Bytes, new: stellar.sdk.Bytes) fails { Error } {
+    if !decode(new)?.can_follow(decode(old)?) { fail .GoesDown }
+  }
+
+  fn flyby_undelegate(key: stellar.sdk.Bytes, state: stellar.sdk.Bytes) fails { Error } {
+    only_hub()
+    COUNTS.put(stellar.sdk.from_xdr<stellar.sdk.Address>(key), Count { total: decode(state)?.total })
+  }
+
+  fn flyby_action(app: stellar.sdk.Address, data: stellar.sdk.Bytes) fails { Error } {
+    only_hub()
+    if !stellar.sdk.same(app, stellar.sdk.Ledger.contract()) { fail .NotAllowed }
+    let score = decode(data)?.total
+    if score > (HIGH_SCORE.get() ?? 0) { HIGH_SCORE.put(score) }
+  }
+}
+
+// For what the hub calls. It keeps this contract no longer, as that would cost more than an operator pays for a commit.
+fn only_hub() needs { stellar.sdk.Env, stellar.sdk.Storage, stellar.sdk.Auth } { HUB.read().require_auth() }
+
+fn hub() -> stellar.sdk.Address needs { stellar.sdk.Env, stellar.sdk.Storage } {
+  stellar.sdk.Storage.extend_contract(MONTH / 2, MONTH)
+  HUB.read()
+}
+
+fn away(user: stellar.sdk.Address) -> Option<Record> needs { stellar.sdk.Env, stellar.sdk.Ledger, stellar.sdk.Storage, stellar.sdk.Calls } {
+  provide { Hub.At(hub()) } { Hub.record(stellar.sdk.Ledger.contract(), stellar.sdk.to_xdr(user)) }
+}
+
+fn kept(user: stellar.sdk.Address) -> u64 needs { stellar.sdk.Env, stellar.sdk.Storage } { if COUNTS.get(user) is .Some(c) { c.total } else { 0 } }
+
+fn total_of(user: stellar.sdk.Address) -> u64 needs { stellar.sdk.Env, stellar.sdk.Ledger, stellar.sdk.Storage, stellar.sdk.Calls } fails { Error } {
+  if away(user) is .Some(r) { decode(r.state)?.total } else { kept(user) }
+}
+
+fn decode(state: stellar.sdk.Bytes) -> record.Count needs { stellar.sdk.Env } fails { Error } {
+  if state.len() != record.SIZE { fail .BadState }
+  let bytes: [u8; 8] = [0; 8]
+  state.read(0, mut bytes[..])
+  record.Count.from_state(bytes) ?? fail .BadState
+}
+
+@export("contract")
+@target(os: "wasm")
+pub fn contract(op: u32, args: stellar.sdk.Args) -> u64 needs { stellar.sdk.Host } { run(op, args) }
+
+@inline(never)
+fn run(op: u32, args: stellar.sdk.Args) -> u64 needs { stellar.sdk.Host } {
+  provide { stellar.sdk.OnChain.Live, Counter.Live } { Counter.call(op, args) }
+}

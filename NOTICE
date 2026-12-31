@@ -1,0 +1,6 @@
+Blood Stellar: a counter for Flyby
+Copyright 2026 fxjrin
+
+The counter follows the one of Flyby (https://github.com/FlybyNetwork/flyby,
+Apache License 2.0). The description of its session contract in
+counter/interface.json gives the same bytes as Flyby's.

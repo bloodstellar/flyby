@@ -1,0 +1,215 @@
+namespace counter
+
+/// The reasons of this contract, by their numbers in interface.json.
+const ALREADY_INITIALIZED: i64 = 1
+const STRANGER: i64 = 2
+const NOT_ALLOWED: i64 = 3
+const NOT_HERE: i64 = 4
+const BAD_STATE: i64 = 5
+
+fn own(code: i64) -> session.Refusal { session.Refusal.Own { selector: ERRORS, code } }
+
+/// The fields of the contract, by their places.
+const CONFIG: session.Path = session.Path.of("Counter", 0)
+const PLAYERS: session.Path = session.Path.of("Counter", 1)
+const COUNTS: session.Path = session.Path.of("Counter", 2)
+
+/// An address on Stellar: which kind it is, and its 32 bytes.
+const HOME: u64 = 33
+
+/// The addresses that the contract works with, one after the other as they arrived.
+const CONFIG_SIZE: u64 = 129
+
+struct Config { port: [u8; 32], home: [u8; 33], tasks: [u8; 32], random: [u8; 32] }
+
+fn part32(data: [u8], from: u64) -> [u8; 32] {
+  let out: [u8; 32] = [0; 32]
+  for i in 0..32 { out[i] = data[from + i] }
+  out
+}
+
+fn part33(data: [u8], from: u64) -> [u8; 33] {
+  let out: [u8; 33] = [0; 33]
+  for i in 0..HOME { out[i] = data[from + i] }
+  out
+}
+
+fn config() -> Config needs { session.Storage } fails { session.Refusal } {
+  let room: [u8; 129] = [0; 129]
+  if session.Storage.bytes(session.Storage.key(CONFIG)?, mut room[..])? != .Some(CONFIG_SIZE) { fail .BadStorage }
+  Config { port: part32(room, 0), home: part33(room, 32), tasks: part32(room, 65), random: part32(room, 97) }
+}
+
+/// Who may change this record, if it is here.
+fn player(delegation: u64) -> Option<[u8; 32]> needs { session.Storage } fails { session.Refusal } {
+  let out: [u8; 32] = [0; 32]
+  let size = session.Storage.bytes(session.Storage.key(PLAYERS.under(delegation))?, mut out[..])? ?? return .None
+  if size != 32 { fail .BadStorage }
+  .Some(out)
+}
+
+fn only_player(delegation: u64) needs { session.Storage, session.Others } fails { session.Refusal } {
+  let who = player(delegation)? ?? fail own(NOT_HERE)
+  if who != session.Others.caller()? { fail own(NOT_ALLOWED) }
+}
+
+fn count_of(delegation: u64) -> session.Sum needs { session.Storage } fails { session.Refusal } { session.Sum.at(COUNTS.under(delegation).under(0))? }
+
+/// False once the record has gone home.
+fn add(delegation: u64, amount: u64) -> bool needs { session.Storage } fails { session.Refusal } {
+  if player(delegation)? is .None { return false }
+  count_of(delegation)?.add(amount)?
+  true
+}
+
+fn initialize(data: [u8]) needs { session.Storage } fails { session.Refusal } {
+  // the first byte of an address on Stellar says which kind it is, and there are two
+  if data.len() != CONFIG_SIZE || data[32] > 1 { fail .BadArguments }
+  let key = session.Storage.key(CONFIG)?
+  let first: [u8; 1] = [0]
+  if session.Storage.bytes(key, mut first[..])? is .Some(_) { fail own(ALREADY_INITIALIZED) }
+  session.Storage.put_bytes(key, data)?
+  session.Storage.claim(key)?
+}
+
+/// Saves the count to Stellar, and offers it as a high score there.
+fn commit(delegation: u64) needs { session.Storage, session.Others } fails { session.Refusal } {
+  only_player(delegation)?
+  let known = config()?
+  let count = count_of(delegation)?
+  let total = count.get()?
+  // written anew, as that keeps others out: an increment in this block has to run again rather than be left out
+  count.take()?
+  count.add(total)?
+  let state = record.Count { total }.to_state()
+  let args = session.Reply.new()
+  args.u64(delegation)
+  args.bytes_of(state)
+  let _ = session.Others.call(known.port, PORT_COMMIT, args)?
+  let score = session.Reply.new()
+  score.u64(delegation)
+  score.raw(known.home)
+  score.bytes_of(state)
+  let _ = session.Others.call(known.port, PORT_ACT, score)?
+}
+
+/// A record arrived from Stellar. Anyone can send one here, so it has to come through the
+/// port and from the contract that belongs to this one.
+fn receive(data: [u8]) needs { session.Storage, session.Others } fails { session.Refusal } {
+  let r = session.Reader.new()
+  let delegation = r.u64(data) ?? fail .BadArguments
+  let from = r.raw(data, HOME) ?? fail .BadArguments
+  let _ = r.bytes(data) ?? fail .BadArguments
+  let (state, state_size) = r.bytes(data) ?? fail .BadArguments
+  let (who, who_size) = r.bytes(data) ?? fail .BadArguments
+  if !r.done(data) { fail .BadArguments }
+  let known = config()?
+  if known.port != session.Others.caller()? { fail own(NOT_ALLOWED) }
+  if known.home != part33(data, from) { fail own(STRANGER) }
+  let count = record.Count.from_state(data[state..state + state_size]) ?? fail own(BAD_STATE)
+  if who_size != 32 { fail own(BAD_STATE) }
+  session.Storage.put_bytes(session.Storage.key(PLAYERS.under(delegation))?, data[who..who + 32])?
+  count_of(delegation)?.add(count.total)?
+}
+
+/// Sends the record home. The operator asks for it when Stellar does, and the player may.
+fn release(delegation: u64) needs { session.Storage, session.Others } fails { session.Refusal } {
+  let known = config()?
+  let operator = session.Others.call(known.port, PORT_OPERATOR, session.Reply.new())?
+  if operator.len != 32 { fail .Broken }
+  if part32(operator.room, 0) != session.Others.caller()? { only_player(delegation)? }
+  let count = count_of(delegation)?
+  let args = session.Reply.new()
+  args.u64(delegation)
+  args.bytes_of(record.Count { total: count.get()? }.to_state())
+  // an increment in this block is refused rather than lost
+  count.take()?
+  let seat = session.Storage.key(PLAYERS.under(delegation))?
+  session.Storage.remove(seat)?
+  session.Storage.claim(seat)?
+  let _ = session.Others.call(known.port, PORT_RELEASE, args)?
+}
+
+fn count_every(delegation: u64, ms: u64, times: u64) needs { session.Storage, session.Others } fails { session.Refusal } {
+  if ms > MOST_U32 || times > MOST_U32 { fail .BadArguments }
+  only_player(delegation)?
+  let args = session.Reply.new()
+  for n in [delegation, ms, times] { args.u64(n) }
+  let _ = session.Others.call(config()?.tasks, TASKS_SCHEDULE, args)?
+}
+
+const MOST_U32: u64 = 0xffffffff
+
+/// Adds the roll of a die. The player's `seed` keeps the operator from knowing it early.
+fn roll(delegation: u64, seed: [u8; 32]) needs { session.Storage, session.Others } fails { session.Refusal } {
+  only_player(delegation)?
+  let args = session.Reply.new()
+  args.u64(delegation)
+  args.raw(seed)
+  let _ = session.Others.call(config()?.random, RANDOM_REQUEST, args)?
+}
+
+fn rolled(delegation: u64, value: [u8; 32]) needs { session.Storage, session.Others } fails { session.Refusal } {
+  if config()?.random != session.Others.caller()? { fail own(NOT_ALLOWED) }
+  let n = value[0].to_u64() << 24 | value[1].to_u64() << 16 | value[2].to_u64() << 8 | value[3].to_u64()
+  let _ = add(delegation, 1 + n % 6)?
+}
+
+fn tick(delegation: u64) -> bool needs { session.Storage, session.Others } fails { session.Refusal } {
+  if config()?.tasks != session.Others.caller()? { fail own(NOT_ALLOWED) }
+  add(delegation, 1)?
+}
+
+/// One call of the contract.
+fn answer(method: u64, data: [u8], mut reply: session.Reply) needs { session.Storage, session.Others } fails { session.Refusal } {
+  if method == INITIALIZE { return initialize(data)? }
+  if method == FLYBY_RECEIVE { return receive(data)? }
+  let known = [COMMIT, COUNT, COUNT_EVERY, INCREMENT, RECORD, ROLL, FLYBY_RELEASE, FLYBY_RANDOM, FLYBY_TICK].any({ one => one == method })
+  if !known { fail .UnknownMethod }
+  let r = session.Reader.new()
+  let delegation = r.u64(data) ?? fail .BadArguments
+  if method == ROLL || method == FLYBY_RANDOM {
+    let bytes = r.raw32(data) ?? fail .BadArguments
+    if !r.done(data) { fail .BadArguments }
+    return if method == ROLL { roll(delegation, bytes)? } else { rolled(delegation, bytes)? }
+  }
+  if method == COUNT_EVERY {
+    let ms = r.u64(data) ?? fail .BadArguments
+    let times = r.u64(data) ?? fail .BadArguments
+    if !r.done(data) { fail .BadArguments }
+    return count_every(delegation, ms, times)?
+  }
+  if !r.done(data) { fail .BadArguments }
+  if method == INCREMENT {
+    only_player(delegation)?
+    let _ = add(delegation, 1)?
+  } else if method == COMMIT {
+    commit(delegation)?
+  } else if method == FLYBY_RELEASE {
+    release(delegation)?
+  } else if method == FLYBY_TICK {
+    reply.i64(if tick(delegation)? { 1 } else { 0 })
+  } else {
+    let is_here = player(delegation)? is .Some(_)
+    let total = if is_here { count_of(delegation)?.get()? } else { 0 }
+    if method == COUNT { return reply.i128(session.I128.of_u64(total)) }
+    // nothing before it arrives, and once it has gone home
+    reply.i64(if is_here { 1 } else { 0 })
+    if is_here { reply.u64(total) }
+  }
+}
+
+@export("contract")
+pub fn contract(method: u64) needs { session.Host } {
+  let reply = session.Reply.new()
+  let result = provide { session.Storage.Live, session.Others.Live } {
+    try {
+      let call = session.Call.receive()?
+      answer(method, call.room[0..call.len], mut reply)?
+    }
+  }
+  session.finish(result, mut reply)
+}
+
+/// The compiler keeps only what this reaches. The engine never calls it.
+pub fn main() { provide { session.Host } { contract(0) } }

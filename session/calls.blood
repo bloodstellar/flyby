@@ -1,0 +1,117 @@
+namespace session
+
+/// Why a call failed, with the numbers that the official library gives its own
+/// reasons, so that callers read them the same way.
+@derive(Copy)
+pub enum Refusal {
+  Syscall { number: i32, code: i32 }
+  BadArguments
+  /// The contract that was called broke down without a word.
+  Broken
+  Overflow
+  /// Something stored does not have the form it was written in.
+  BadStorage
+  UnknownMethod
+  /// A reason of the contract's own: which list of reasons, and which of them.
+  Own { selector: u64, code: i64 }
+  /// The reason of the contract that was called, word for word.
+  Theirs { said: Answer }
+}
+
+/// The first eight bytes of the SHA-256 of "1::sdk::LibraryExn".
+const LIBRARY: u64 = 0xe562d59059c60ac3
+
+fn Refusal.write(why: Refusal, mut reply: Reply) {
+  match why {
+    .Own { selector, code } => {
+      reply.u64(selector)
+      return reply.i64(code)
+    }
+    .Theirs { said } => return reply.raw(said.room[0..said.len])
+    _ => reply.u64(LIBRARY)
+  }
+  match why {
+    .Syscall { number, code } => {
+      reply.i64(0)
+      reply.i64(number.to_i64())
+      reply.i64(code.to_i64())
+    }
+    .BadArguments => {
+      reply.i64(1)
+      reply.i64(0)
+    }
+    .Overflow => reply.i64(7)
+    .BadStorage => reply.i64(8)
+    .UnknownMethod => reply.i64(13)
+    _ => reply.i64(3)
+  }
+}
+
+/// More than the arguments of any method here take.
+const ROOM: u64 = 256
+
+/// What a call came with: the first `len` bytes of the room.
+pub struct Call { room: [u8; 256], len: u64 }
+
+pub fn Call.receive() -> Call needs { Host } fails { Refusal } {
+  let room: [u8; 256] = [0; 256]
+  let length: u32 = 0
+  let tokens: u32 = 0
+  ok(CALLDATA, Host.calldata(mut room[..], mut length, mut tokens))?
+  if length.to_u64() > ROOM || tokens != 0 { fail Refusal.BadArguments }
+  Call { room, len: length.to_u64() }
+}
+
+/// Hands the answer to the engine, which ends the call there. A refusal undoes
+/// what the call did.
+pub fn finish(result: Result<(), Refusal>, mut reply: Reply) needs { Host } {
+  let revert: u32 = match result {
+    .Ok(_) => 0
+    .Err(why) => {
+      reply = Reply.new()
+      why.write(mut reply)
+      1
+    }
+  }
+  let _ = Host.finish(reply.bytes[0..reply.len], revert, [], 0)
+}
+
+/// What another contract answered: the first `len` bytes of the room.
+@derive(Copy)
+pub struct Answer { pub room: [u8; 64], pub len: u64 }
+
+const RETURNED: i32 = 0
+const REVERTED: i32 = 2
+
+/// Other contracts, and the one that called this one.
+pub service Others {
+  /// The account or the contract that called.
+  fn caller() -> [u8; 32] fails { Refusal }
+
+  /// What the method answers. Its refusal is passed on.
+  fn call(contract: [u8; 32], method: u64, args: Reply) -> Answer fails { Refusal }
+}
+
+pub layer Others.Live: Others needs { Host } {
+  fn caller() -> [u8; 32] fails { Refusal } {
+    let out: [u8; 32] = [0; 32]
+    ok(CALLER, Host.caller(mut out[..]))?
+    out
+  }
+
+  fn call(contract: [u8; 32], method: u64, args: Reply) -> Answer fails { Refusal } {
+    let ended = Ended { len: 0, tokens: 0, status: 1 }
+    let asked = Asked { method, gas: std.u64.MAX, flags: 0, reserved: 0 }
+    ok(INVOKE, Host.invoke(contract[..], args.bytes[0..args.len], [], 0, asked, mut ended))?
+    if ended.status != RETURNED && ended.status != REVERTED { fail Refusal.Broken }
+    let room: [u8; 64] = [0; 64]
+    let length: u32 = 0
+    let first: u32 = 0
+    let tokens: u32 = 0
+    ok(ANSWER, Host.answer(mut room[..], mut length, mut first, mut tokens))?
+    if length > 64 { fail Refusal.Broken }
+    let said = Answer { room, len: length.to_u64() }
+    if ended.status == REVERTED { fail Refusal.Theirs { said } }
+    said
+  }
+}

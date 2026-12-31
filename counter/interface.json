@@ -1,0 +1,55 @@
+{
+  "crate": "flyby-counter",
+  "interfaces": [
+    {
+      "name": "Counter",
+      "version": "0.1.0",
+      "throws": "flyby_counter/CounterError",
+      "methods": [
+        {"name": "commit", "args": [["delegation", "u64"]]},
+        {"name": "count", "args": [["delegation", "u64"]], "returns": "i128"},
+        {"name": "count_every", "args": [["delegation", "u64"], ["ms", "u32"], ["times", "u32"]]},
+        {"name": "increment", "args": [["delegation", "u64"]]},
+        {"name": "initialize", "args": [["config", "flyby-counter/flyby_counter/Config"]]},
+        {"name": "record", "args": [["delegation", "u64"]], "returns": "?flyby-counter/flyby_counter::record/Count"},
+        {"name": "roll", "args": [["delegation", "u64"], ["seed", "[u8;32]"]]}
+      ]
+    },
+    {
+      "name": "FlybyApp",
+      "version": "0.1.0",
+      "methods": [
+        {"name": "flyby_receive", "args": [["delegation", "u64"], ["app", "flyby-engine/flyby_engine/StellarAddress"], ["key", "u8<=128"], ["state", "u8<=4096"], ["data", "u8<=768"]], "effect": "stateChanging"},
+        {"name": "flyby_release", "args": [["delegation", "u64"]], "effect": "stateChanging"}
+      ]
+    },
+    {
+      "name": "FlybyRandomApp",
+      "version": "0.1.0",
+      "methods": [
+        {"name": "flyby_random", "args": [["tag", "u64"], ["value", "[u8;32]"]], "effect": "stateChanging"}
+      ]
+    },
+    {
+      "name": "FlybyTick",
+      "version": "0.1.0",
+      "methods": [
+        {"name": "flyby_tick", "args": [["tag", "u64"]], "returns": "bool", "effect": "stateChanging"}
+      ]
+    }
+  ],
+  "types": [
+    {"struct": "flyby-counter/flyby_counter/Config", "fields": [["port", "address"], ["home", "flyby-engine/flyby_engine/StellarAddress"], ["tasks", "address"], ["random", "address"]]},
+    {"enum": "flyby-counter/flyby_counter/CounterError", "cases": [["AlreadyInitialized", 1], ["Stranger", 2], ["NotAllowed", 3], ["NotHere", 4], ["BadState", 5]]},
+    {"struct": "flyby-counter/flyby_counter::record/Count", "fields": [["total", "u64"]]},
+    {"union": "flyby-engine/flyby_engine/StellarAddress", "cases": [["Account", 0, ["[u8;32]"]], ["Contract", 1, ["[u8;32]"]]]}
+  ],
+  "calls": [
+    ["FlybyPort", "0.1.0", "operator"],
+    ["FlybyPort", "0.1.0", "commit"],
+    ["FlybyPort", "0.1.0", "act"],
+    ["FlybyPort", "0.1.0", "release"],
+    ["FlybyTasks", "0.1.0", "schedule"],
+    ["FlybyRandom", "0.1.0", "request"]
+  ]
+}

@@ -1,0 +1,7 @@
+Package {
+  name: "counter"
+  version: "0.1.0"
+  entry: "counter.main"
+  ffi: Ffi { symbols: ["contract"] }
+  deps: [Dep { name: "session", allow_ffi: true }, Dep { name: "record" }]
+}

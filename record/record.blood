@@ -1,0 +1,27 @@
+namespace record
+
+/// What travels between Stellar and the session: how much was counted. Both contracts
+/// use this file, so they cannot disagree about its bytes or its rule.
+@derive(Copy, Eq)
+pub struct Count { pub total: u64 }
+
+/// How many bytes a count has.
+pub const SIZE: u64 = 8
+
+/// The highest byte comes first.
+pub fn Count.to_state(c: Count) -> [u8; 8] {
+  let out: [u8; 8] = [0; 8]
+  for i in 0..SIZE { out[i] = ((c.total >> (56 - 8 * i)) & 0xff).to_u8() }
+  out
+}
+
+/// Nothing if the bytes are no count.
+pub fn Count.from_state(state: [u8]) -> Option<Count> {
+  if state.len() != SIZE { return .None }
+  let total: u64 = 0
+  for i in 0..SIZE { total = total << 8 | state[i].to_u64() }
+  .Some(Count { total })
+}
+
+/// Whether a session may turn `old` into this: a count never goes down.
+pub fn Count.can_follow(c: Count, old: Count) -> bool { c.total >= old.total }

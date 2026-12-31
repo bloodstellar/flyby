@@ -1,0 +1,24 @@
+namespace stellar_counter
+
+/// What Flyby's hub keeps of a record that is on a session.
+@derive(stellar.sdk.Value)
+pub struct Record {
+  pub commits: u64
+  pub delegation: u64
+  pub engine_app: stellar.sdk.Bytes32
+  pub operator: u32
+  pub rollback_from: Option<u32>
+  pub state: stellar.sdk.Bytes
+}
+
+/// The part of Flyby's hub that the counter calls.
+@derive(stellar.sdk.Contract)
+pub service Hub {
+  fn record(app: stellar.sdk.Address, key: stellar.sdk.Bytes) -> Option<Record>
+
+  fn delegate_checked(app: stellar.sdk.Address, key: stellar.sdk.Bytes, state: stellar.sdk.Bytes, operator: u32, engine_app: stellar.sdk.Bytes32, data: stellar.sdk.Bytes) -> u64
+
+  fn request_undelegation(app: stellar.sdk.Address, key: stellar.sdk.Bytes) -> u32
+
+  fn rollback(app: stellar.sdk.Address, key: stellar.sdk.Bytes) -> stellar.sdk.Bytes
+}

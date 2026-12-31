@@ -1,0 +1,5 @@
+out/
+.blood/
+__pycache__/
+/flyby
+/node_modules

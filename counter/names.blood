@@ -1,0 +1,24 @@
+namespace counter
+
+// Written by tool/build.py from interface.json.
+
+const COMMIT: u64 = 0xc2b9ae5ff39a7f33
+const COUNT: u64 = 0x3c0ba224bffd79ca
+const COUNT_EVERY: u64 = 0xf7e33186d817776c
+const INCREMENT: u64 = 0x009cca8514f955ce
+const INITIALIZE: u64 = 0x2bfe21a62e5119c4
+const RECORD: u64 = 0x9917fb34cbc1349a
+const ROLL: u64 = 0x3dcf79a4e7c235be
+const FLYBY_RECEIVE: u64 = 0xcfeea54a3b0857b7
+const FLYBY_RELEASE: u64 = 0x309a240177029fe7
+const FLYBY_RANDOM: u64 = 0x9aaacdcf4a800fdf
+const FLYBY_TICK: u64 = 0xae15cfbfbd8e4d8b
+
+const PORT_OPERATOR: u64 = 0x593d1252acae4436
+const PORT_COMMIT: u64 = 0x06405523b704af21
+const PORT_ACT: u64 = 0x9a4b01fa5b653cd1
+const PORT_RELEASE: u64 = 0xfa8fe73f09046522
+const TASKS_SCHEDULE: u64 = 0xa0148d2673bba2eb
+const RANDOM_REQUEST: u64 = 0x647e9247fa0bcf75
+
+const ERRORS: u64 = 0x3a6185fa12f73da9

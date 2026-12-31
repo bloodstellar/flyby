@@ -1,0 +1,27 @@
+namespace session
+
+/// A whole number from -2^127 to 2^127 - 1, laid out as the node reads it.
+@repr(C)
+@derive(Copy, Eq)
+pub struct I128 {
+  low: u64
+  high: i64
+}
+
+pub fn i128(n: i64) -> I128 { I128 { low: n.cast_unsigned(), high: n >> 63 } }
+
+pub fn I128.of_u64(n: u64) -> I128 { I128 { low: n, high: 0 } }
+
+/// The sum, or nothing when it does not fit.
+pub fn I128.add(a: I128, b: I128) -> Option<I128> {
+  let low = a.low.wrapping_add(b.low)
+  let carry: i64 = if low < a.low { 1 } else { 0 }
+  let high = a.high.wrapping_add(b.high).wrapping_add(carry)
+  if (a.high < 0) == (b.high < 0) && (high < 0) != (a.high < 0) { return .None }
+  .Some(I128 { low, high })
+}
+
+/// The number, or the end of the range that it is beyond.
+pub fn I128.to_u64_at_most(n: I128) -> u64 {
+  if n.high < 0 { 0 } else if n.high > 0 { std.u64.MAX } else { n.low }
+}

@@ -1,0 +1,178 @@
+namespace counter
+
+// a session in memory: what the contract keeps, who calls it, and what it asked of others
+struct World {
+  caller: [u8; 32]
+  bytes: Vec<([u8; 32], Vec<u8>)>
+  sums: Vec<([u8; 32], u64)>
+  claimed: Vec<[u8; 32]>
+  asked: Vec<(u64, Vec<u8>)>
+  // the port refuses what it is asked
+  is_shut: bool
+}
+
+layer Shelf(world: view std.sync.Mutex<World>): session.Storage {
+  fn key(path: session.Path) -> [u8; 32] fails { session.Refusal } { std.crypto.sha256(path.bytes[0..path.len]) }
+
+  fn bytes(key: [u8; 32], mut out: [u8]) -> Option<u64> fails { session.Refusal } {
+    let kept = world.with({ mut w => w.bytes.find({ one => one.0 == key }).map({ move one => one.1.clone() }) }) ?? return .None
+    for i in 0..std.num.min(kept.len(), out.len()) { out[i] = kept[i] }
+    .Some(kept.len())
+  }
+
+  fn put_bytes(key: [u8; 32], data: [u8]) fails { session.Refusal } {
+    world.with({ mut w =>
+      w.bytes.retain({ one => one.0 != key })
+      w.bytes.push((key, data.to_vec()))
+    })
+  }
+
+  fn number(key: [u8; 32]) -> Option<(session.I128, session.I128)> fails { session.Refusal } {
+    world.with({ mut w => w.sums.find({ one => one.0 == key }).map({ move one => (session.i128(0), session.I128.of_u64(one.1)) }) })
+  }
+
+  fn put_number(key: [u8; 32], base: session.I128, added: session.I128) fails { session.Refusal } {
+    let total = base.add(added) ?? fail .Overflow
+    world.with({ mut w =>
+      w.sums.retain({ one => one.0 != key })
+      w.sums.push((key, total.to_u64_at_most()))
+    })
+  }
+
+  fn remove(key: [u8; 32]) fails { session.Refusal } {
+    world.with({ mut w =>
+      w.bytes.retain({ one => one.0 != key })
+      w.sums.retain({ one => one.0 != key })
+    })
+  }
+
+  fn claim(key: [u8; 32]) fails { session.Refusal } { world.with({ mut w => w.claimed.push(key) }) }
+}
+
+layer Town(world: view std.sync.Mutex<World>): session.Others {
+  fn caller() -> [u8; 32] fails { session.Refusal } { world.with({ mut w => w.caller }) }
+
+  fn call(contract: [u8; 32], method: u64, args: session.Reply) -> session.Answer fails { session.Refusal } {
+    let is_shut = world.with({ mut w =>
+      w.asked.push((method, args.bytes[0..args.len].to_vec()))
+      w.is_shut
+    })
+    if is_shut { fail .Broken }
+    let room: [u8; 64] = [0; 64]
+    for i in 0..32 { room[i] = 4 }
+    session.Answer { room, len: if method == PORT_OPERATOR { 32 } else { 0 } }
+  }
+}
+
+fn many(byte: u8) -> [u8; 32] { [byte; 32] }
+
+const PORT: u8 = 1
+const TASKS: u8 = 2
+const RANDOM: u8 = 3
+const OPERATOR: u8 = 4
+const PLAYER: u8 = 5
+const NOBODY: u8 = 6
+
+fn call(world: view std.sync.Mutex<World>, who: u8, method: u64, data: [u8]) -> Result<Vec<u8>, session.Refusal> {
+  world.with({ mut w => w.caller = many(who) })
+  let reply = session.Reply.new()
+  let result = provide { Shelf(world), Town(world) } { try { answer(method, data, mut reply)? } }
+  match result {
+    .Ok(_) => .Ok(reply.bytes[0..reply.len].to_vec())
+    .Err(why) => .Err(why)
+  }
+}
+
+fn reason(result: Result<Vec<u8>, session.Refusal>) -> i64 { if result is .Err(.Own { code, .. }) { code } else { 0 } }
+
+// a contract that knows its neighbours
+fn started() -> std.sync.Mutex<World> {
+  let world = std.sync.Mutex.new(World { caller: many(0), bytes: [], sums: [], claimed: [], asked: [], is_shut: false })
+  let config: Vec<u8> = many(PORT).to_vec()
+  config.push_bytes(home(1)[..])
+  config.push_bytes(many(TASKS)[..])
+  config.push_bytes(many(RANDOM)[..])
+  assert call(world, NOBODY, INITIALIZE, config[..]) is .Ok(_)
+  assert reason(call(world, NOBODY, INITIALIZE, config[..])) == ALREADY_INITIALIZED
+  world
+}
+
+fn home(kind: u8) -> [u8; 33] {
+  let out: [u8; 33] = [9; 33]
+  out[0] = kind
+  out
+}
+
+// what the port sends when a record of 40 arrives: its number 1, whose it is, the key, the state and the player
+fn arrival(from: [u8; 33], state: [u8]) -> Vec<u8> {
+  let out: Vec<u8> = [1]
+  out.push_bytes(from[..])
+  out.push_bytes([2, 77, 77])
+  out.push(state.len().to_u8())
+  out.push_bytes(state)
+  out.push(32)
+  out.push_bytes(many(PLAYER)[..])
+  out
+}
+
+const FORTY: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 40]
+
+test "a record arrives, is changed, is saved, and goes home" {
+  let world = started()
+  defer { let _ = std.sync.Mutex.into_inner(move world) }
+  assert call(world, NOBODY, RECORD, [1]) is .Ok(bytes) && bytes == [0]
+  assert call(world, PORT, FLYBY_RECEIVE, arrival(home(1), FORTY[..])[..]) is .Ok(_)
+  assert call(world, NOBODY, RECORD, [1]) is .Ok(bytes) && bytes == [1, 40]
+  assert call(world, PLAYER, INCREMENT, [1]) is .Ok(_)
+  assert call(world, NOBODY, COUNT, [1]) is .Ok(bytes) && bytes == [0, 41]
+  assert call(world, TASKS, FLYBY_TICK, [1]) is .Ok(bytes) && bytes == [1]
+  let rolled: Vec<u8> = [1, 0, 0, 0, 10]
+  rolled.push_bytes([0; 28])
+  assert call(world, RANDOM, FLYBY_RANDOM, rolled[..]) is .Ok(_)
+  assert call(world, NOBODY, COUNT, [1]) is .Ok(bytes) && bytes == [0, 47]
+
+  assert call(world, PLAYER, COMMIT, [1]) is .Ok(_)
+  let saved: Vec<u8> = [1, 8, 0, 0, 0, 0, 0, 0, 0, 47]
+  let score: Vec<u8> = [1]
+  score.push_bytes(home(1)[..])
+  score.push_bytes(saved[1..])
+  assert world.with({ mut w => w.asked.clone() }) == [(PORT_COMMIT, saved.clone()), (PORT_ACT, score)]
+  assert call(world, NOBODY, COUNT, [1]) is .Ok(bytes) && bytes == [0, 47]
+
+  assert call(world, OPERATOR, FLYBY_RELEASE, [1]) is .Ok(_)
+  assert world.with({ mut w => w.asked[3].clone() }) == (PORT_RELEASE, saved)
+  assert call(world, NOBODY, RECORD, [1]) is .Ok(bytes) && bytes == [0]
+  assert reason(call(world, PLAYER, INCREMENT, [1])) == NOT_HERE
+  assert call(world, TASKS, FLYBY_TICK, [1]) is .Ok(bytes) && bytes == [0]
+}
+
+test "everyone may do only what is theirs" {
+  let world = started()
+  defer { let _ = std.sync.Mutex.into_inner(move world) }
+  let good = arrival(home(1), FORTY[..])
+  assert reason(call(world, NOBODY, FLYBY_RECEIVE, good[..])) == NOT_ALLOWED
+  assert reason(call(world, PORT, FLYBY_RECEIVE, arrival(home(0), FORTY[..])[..])) == STRANGER
+  assert reason(call(world, PORT, FLYBY_RECEIVE, arrival(home(1), FORTY[..7])[..])) == BAD_STATE
+  assert reason(call(world, PLAYER, INCREMENT, [1])) == NOT_HERE
+  assert call(world, PORT, FLYBY_RECEIVE, good[..]) is .Ok(_)
+  for method in [INCREMENT, COMMIT, FLYBY_RELEASE] { assert reason(call(world, NOBODY, method, [1])) == NOT_ALLOWED }
+  assert reason(call(world, NOBODY, COUNT_EVERY, [1, 50, 20])) == NOT_ALLOWED
+  assert reason(call(world, PLAYER, FLYBY_TICK, [1])) == NOT_ALLOWED
+  let seed: Vec<u8> = [1]
+  seed.push_bytes(many(8)[..])
+  assert reason(call(world, NOBODY, ROLL, seed[..])) == NOT_ALLOWED
+  assert reason(call(world, PLAYER, FLYBY_RANDOM, seed[..])) == NOT_ALLOWED
+  assert call(world, NOBODY, COUNT, [1]) is .Ok(bytes) && bytes == [0, 40]
+}
+
+test "calls that do not have the form of the method are refused" {
+  let world = started()
+  defer { let _ = std.sync.Mutex.into_inner(move world) }
+  assert call(world, PORT, FLYBY_RECEIVE, arrival(home(1), FORTY[..])[..]) is .Ok(_)
+  assert call(world, PLAYER, INCREMENT, []) is .Err(.BadArguments)
+  assert call(world, PLAYER, INCREMENT, [1, 1]) is .Err(.BadArguments)
+  assert call(world, PLAYER, COUNT_EVERY, [1, 191, 0, 0, 0, 0, 1]) is .Err(.BadArguments)
+  assert call(world, PLAYER, 7, [1]) is .Err(.UnknownMethod)
+  world.with({ mut w => w.is_shut = true })
+  assert call(world, PLAYER, COMMIT, [1]) is .Err(.Broken)
+}

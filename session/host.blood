@@ -1,0 +1,42 @@
+namespace session
+
+/// How a contract is called, laid out as the engine reads it.
+@repr(C)
+@derive(Copy)
+pub struct Asked { method: u64, gas: u64, flags: u32, reserved: u32 }
+
+/// How the call ended, laid out as the engine writes it.
+@repr(C)
+@derive(Copy)
+pub struct Ended { len: u32, tokens: u32, status: i32 }
+
+/// What the engine offers to a contract, by the names of the runtime. Every
+/// operation answers with 0, or with the number of its error.
+pub extern service Host {
+  fn sha256(data: [u8], @ptr mut out: [u8]) -> i32 = "thruput_sha256"
+  fn caller(@ptr mut out: [u8]) -> i32 = "thruput_get_msg_sender"
+  fn calldata(mut out: [u8], mut length: u32, mut tokens: u32) -> i32 = "thruput_get_calldata"
+  fn invoke(@ptr contract: [u8], data: [u8], @ptr tokens: [u8], count: u32, asked: Asked, mut ended: Ended) -> i32 = "thruput_invoke"
+  fn finish(data: [u8], revert: u32, @ptr tokens: [u8], count: u32) -> i32 = "thruput_return"
+  fn answer(mut out: [u8], mut length: u32, mut first: u32, mut tokens: u32) -> i32 = "thruput_get_returned_buffer"
+  fn bytes(@ptr key: [u8], mut out: [u8], mut length: u32) -> i32 = "thruput_bytestring_get"
+  fn put_bytes(@ptr key: [u8], data: [u8]) -> i32 = "thruput_bytestring_set"
+  fn number(@ptr key: [u8], force: u32, mut base: I128, mut has_base: bool, mut added: I128) -> i32 = "thruput_nonnegative_int_get"
+  fn put_number(@ptr key: [u8], base: I128, added: I128) -> i32 = "thruput_nonnegative_int_set_add"
+  fn remove(@ptr key: [u8]) -> i32 = "thruput_delete_object"
+  fn set_flags(@ptr key: [u8], flags: u32) -> i32 = "thruput_set_storage_flags"
+}
+
+const SHA256: i32 = 0
+const CALLER: i32 = 1
+const CALLDATA: i32 = 3
+const INVOKE: i32 = 5
+const ANSWER: i32 = 7
+const BYTES: i32 = 14
+const PUT_BYTES: i32 = 15
+const NUMBER: i32 = 16
+const PUT_NUMBER: i32 = 17
+const REMOVE: i32 = 18
+const SET_FLAGS: i32 = 36
+
+fn ok(number: i32, code: i32) fails { Refusal } { if code != 0 { fail Refusal.Syscall { number, code } } }

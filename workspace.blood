@@ -1,0 +1,16 @@
+Workspace {
+  members: ["record", "session", "counter", "stellar"]
+  toolchain: "0.0.28"
+  grants: [
+    Grant {
+      via: ["stellar.testing", "stellar.build"]
+      source: .Git { url: "https://github.com/bloodstellar/sdk.git", path: "build" }
+      caps: [.Env, .Fs, .Process]
+    }
+    Grant {
+      via: ["stellar.testing", "stellar.host"]
+      source: .Git { url: "https://github.com/bloodstellar/core.git", path: "host" }
+      allow_ffi: true
+    }
+  ]
+}

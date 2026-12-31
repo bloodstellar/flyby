@@ -1,0 +1,72 @@
+namespace stellar_counter
+
+const PLAYER: str = "0505050505050505050505050505050505050505050505050505050505050505"
+// an account as the host writes it, with 32 sevens as its public key
+const KEY: str = "0000001200000000000000000707070707070707070707070707070707070707070707070707070707070707"
+const ENGINE_APP: str = "0909090909090909090909090909090909090909090909090909090909090909"
+
+fn check_of(old: str, new: str) -> str { "[\"\", \"$old\", \"$new\"]" }
+
+test "what the hub calls: the rule, the way home and the high score" {
+  provide { stellar.testing.Local } {
+    let t = stellar.testing.start()?
+    // a person stands for the hub here, so that the test can call as the hub
+    t.deploy("counter", "stellar_counter", r#"["@hub", "@owner"]"#)?
+    for new in ["0000000000000007", "0000000000000008", "0100000000000000"] {
+      assert t.call("counter", "flyby_check", check_of("0000000000000007", new))? == "null"
+    }
+    assert t.refusal("counter", "flyby_check", check_of("0000000000000007", "0000000000000006"))? == "Error.GoesDown"
+    assert t.refusal("counter", "flyby_check", check_of("0000000000000007", "00000000000008"))? == "Error.BadState"
+    assert t.refusal("counter", "flyby_check", check_of("0000000000000007", "000000000000000008"))? == "Error.BadState"
+
+    assert t.call("counter", "flyby_action", r#"["@counter", "0000000000000009"]"#)? == "null"
+    assert t.call("counter", "flyby_action", r#"["@counter", "0000000000000003"]"#)? == "null"
+    assert t.call("counter", "high_score", "[]")? == r#""9""#
+    assert t.refusal("counter", "flyby_action", r#"["@anna", "000000000000000a"]"#)? == "Error.NotAllowed"
+
+    t.signers = .Some(["anna", "owner"])
+    assert t.refusal("counter", "flyby_action", r#"["@counter", "000000000000000a"]"#)? == "@hub has to agree to this call, and does not sign it"
+    assert t.refusal("counter", "flyby_undelegate", "[\"$KEY\", \"000000000000000a\"]")? == "@hub has to agree to this call, and does not sign it"
+    t.signers = .Some(["anna"])
+    assert t.refusal("counter", "set_session", "[1, \"$ENGINE_APP\"]")? == "@owner has to agree to this call, and does not sign it"
+  }
+}
+
+// two counters on one hub of Flyby: this one, and Flyby's own to compare with
+fn world() -> stellar.testing.Stage needs { stellar.testing.Ground, std.sys.Fs } fails { stellar.testing.Problem, std.sys.IoError } {
+  let t = stellar.testing.start()?
+  t.deploy_file("hub", std.sys.Fs.read("flyby/contracts/stellar/flyby_hub.wasm")?, "[]")?
+  assert t.call("hub", "register_operator", r#"["@owner", ["@signer.key"], 1]"#)? == "1"
+  t.deploy("ours", "stellar_counter", r#"["@hub", "@owner"]"#)?
+  t.deploy_file("theirs", std.sys.Fs.read("flyby/contracts/stellar/flyby_counter.wasm")?, r#"["@hub", "@owner"]"#)?
+  t
+}
+
+test "a count goes to the hub and comes back without the operator, as with Flyby's own counter" {
+  provide { stellar.testing.Local } {
+    let t = world()?
+    for name in ["ours", "theirs"] {
+      assert t.refusal(name, "delegate", "[\"@anna\", \"$PLAYER\"]")? == "Error.NoSession"
+      assert t.call(name, "set_session", "[1, \"$ENGINE_APP\"]")? == "null"
+      assert t.call(name, "increment", r#"["@anna"]"#)? == r#""1""#
+      assert t.call(name, "increment", r#"["@anna"]"#)? == r#""2""#
+      let _ = t.call(name, "delegate", "[\"@anna\", \"$PLAYER\"]")?
+      assert t.events.len() == 1
+      assert t.refusal(name, "increment", r#"["@anna"]"#)? == "Error.Delegated"
+      assert t.call(name, "increment", r#"["@ben"]"#)? == r#""1""#
+      assert t.call(name, "record", r#"["@anna"]"#)? == r#"{"total":"2"}"#
+      t.signers = .Some(["ben"])
+      assert t.refusal(name, "request_undelegation", r#"["@anna"]"#)? == "@anna has to agree to this call, and does not sign it"
+      t.signers = .None
+      let _ = t.call(name, "request_undelegation", r#"["@anna"]"#)?
+      assert t.refusal(name, "rollback", r#"["@anna"]"#)? == "error 14 of the contract"
+      t.wait(720)?
+      assert t.call(name, "rollback", r#"["@anna"]"#)? == r#""2""#
+      assert t.call(name, "increment", r#"["@anna"]"#)? == r#""3""#
+      assert t.call(name, "count", r#"["@anna"]"#)? == r#""3""#
+      t.signers = .Some(["ben"])
+      assert t.refusal(name, "increment", r#"["@anna"]"#)? == "@anna has to agree to this call, and does not sign it"
+      t.signers = .None
+    }
+  }
+}

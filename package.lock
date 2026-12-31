@@ -1,0 +1,143 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "stellar.apply"
+      url: "https://github.com/bloodstellar/core.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "da7d3e3c53d2005783ac7eb191ca79a99e8ab077"
+      hash: "blake3:ad18508c3bec578aa21c368049d8862af1de9cc3c92cf1310c4e2909ab5b50f9"
+      path: "apply"
+      deps: ["stellar.buckets", "stellar.state", "stellar.strkey", "stellar.tx", "stellar.xdr"]
+      test_only: true
+    }
+    LockedDep {
+      name: "stellar.buckets"
+      url: "https://github.com/bloodstellar/core.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "da7d3e3c53d2005783ac7eb191ca79a99e8ab077"
+      hash: "blake3:2b7c8041b77f93a1cbe76ecc9dbde761cc0f16c737ca013a1782ada417667c9c"
+      path: "buckets"
+      deps: ["stellar.xdr"]
+      test_only: true
+    }
+    LockedDep {
+      name: "stellar.build"
+      url: "https://github.com/bloodstellar/sdk.git"
+      version: "0.1.0"
+      commit: "aa0252d6135f6535ff4d333b09c48482738f6da1"
+      hash: "blake3:28a72f87e12688ee4587a7d076cd0fcc3cec6e5bec77fb01183b03bd78d340a8"
+      path: "build"
+      deps: ["stellar.wasm", "stellar.xdr"]
+      test_only: true
+      caps: [.Env, .Fs, .Process]
+    }
+    LockedDep {
+      name: "stellar.host"
+      url: "https://github.com/bloodstellar/core.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "da7d3e3c53d2005783ac7eb191ca79a99e8ab077"
+      hash: "blake3:c7ceff77dc01bff473a670c44094b6563a2a207b3d544a4a01294384e1d70e58"
+      path: "host"
+      deps: ["stellar.apply", "stellar.xdr"]
+      test_only: true
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "stellar.sandbox"
+      url: "https://github.com/bloodstellar/sdk.git"
+      version: "0.1.0"
+      commit: "aa0252d6135f6535ff4d333b09c48482738f6da1"
+      hash: "blake3:0b9fae0c8de1f9903e4c95a43deff77fd901302552b392c29189cb98defa34c3"
+      path: "sandbox"
+      deps: ["stellar.apply", "stellar.buckets", "stellar.tx", "stellar.values", "stellar.xdr"]
+      test_only: true
+    }
+    LockedDep {
+      name: "stellar.sdk"
+      url: "https://github.com/bloodstellar/sdk.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "aa0252d6135f6535ff4d333b09c48482738f6da1"
+      hash: "blake3:712157e49690f4ed6c4a5eb3737dc4ca1c06314ec3692c1b59d0b2db8b9a1f5e"
+      path: "lib"
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "stellar.state"
+      url: "https://github.com/bloodstellar/core.git"
+      version: "0.1.0"
+      commit: "da7d3e3c53d2005783ac7eb191ca79a99e8ab077"
+      hash: "blake3:d03799f97d4d1ee6923cef7edcca6e31f4ba4cd7b63d29eac9297add358c62b3"
+      path: "state"
+      deps: ["stellar.xdr"]
+      test_only: true
+    }
+    LockedDep {
+      name: "stellar.strkey"
+      url: "https://github.com/bloodstellar/core.git"
+      version: "0.1.0"
+      commit: "da7d3e3c53d2005783ac7eb191ca79a99e8ab077"
+      hash: "blake3:f0f30f37dd2de99370469a8441146a66369f3949018d1d766546e24dcd5a60dd"
+      path: "strkey"
+      test_only: true
+    }
+    LockedDep {
+      name: "stellar.testing"
+      url: "https://github.com/bloodstellar/sdk.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "aa0252d6135f6535ff4d333b09c48482738f6da1"
+      hash: "blake3:f91be738fa542c1974fc8563d6de6fbd8cda386c8c545f78c8a308b60d6b989f"
+      path: "testing"
+      deps: ["stellar.apply", "stellar.build", "stellar.host", "stellar.sandbox", "stellar.tx", "stellar.values", "stellar.wasm", "stellar.xdr"]
+      test_only: true
+      caps: [.Env, .Fs, .Process]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "stellar.tx"
+      url: "https://github.com/bloodstellar/core.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "da7d3e3c53d2005783ac7eb191ca79a99e8ab077"
+      hash: "blake3:898b566b3bb61da4bcba0e5aa5c89632ac1909dc91b647559c5b157fa9208a3a"
+      path: "tx"
+      deps: ["stellar.strkey", "stellar.xdr"]
+      test_only: true
+    }
+    LockedDep {
+      name: "stellar.values"
+      url: "https://github.com/bloodstellar/core.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "da7d3e3c53d2005783ac7eb191ca79a99e8ab077"
+      hash: "blake3:3eb289fc5d2e8c416eab82bda0a13fe0e6dbd99247e1f5a52dfaf2d4b26c02c4"
+      path: "values"
+      deps: ["stellar.strkey", "stellar.xdr"]
+      test_only: true
+    }
+    LockedDep {
+      name: "stellar.wasm"
+      url: "https://github.com/bloodstellar/sdk.git"
+      version: "0.1.0"
+      commit: "aa0252d6135f6535ff4d333b09c48482738f6da1"
+      hash: "blake3:f8c5d6a1d26cf367772c46f9e1f7266d3b89a5b69aac9c1568040bd8dafee863"
+      path: "wasm"
+      deps: ["stellar.xdr"]
+      test_only: true
+    }
+    LockedDep {
+      name: "stellar.xdr"
+      url: "https://github.com/bloodstellar/core.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "da7d3e3c53d2005783ac7eb191ca79a99e8ab077"
+      hash: "blake3:c95215ce8a1e2b93581fb1eca11c4fe38a896f15db2f38dab6873e7c66b0e3ed"
+      path: "xdr"
+      test_only: true
+    }
+  ]
+}

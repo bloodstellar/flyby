@@ -1,0 +1,118 @@
+namespace session
+
+/// The key that the storage asks for does not exist.
+const MISSING: i32 = 8
+
+/// Of two calls in a block that both write a key with this flag, only one succeeds.
+const EXCLUSIVE: u32 = 1
+
+/// The storage of the contract that runs.
+pub service Storage {
+  /// The hash of where something is kept, which is its key.
+  fn key(path: Path) -> [u8; 32] fails { Refusal }
+
+  /// How many bytes are kept there, of which `out` gets as many as fit. Nothing if there
+  /// are none.
+  fn bytes(key: [u8; 32], mut out: [u8]) -> Option<u64> fails { Refusal }
+
+  fn put_bytes(key: [u8; 32], data: [u8]) fails { Refusal }
+
+  /// What a number was set to, and what was added to it since. Nothing if there is none.
+  fn number(key: [u8; 32]) -> Option<(I128, I128)> fails { Refusal }
+
+  fn put_number(key: [u8; 32], base: I128, added: I128) fails { Refusal }
+
+  fn remove(key: [u8; 32]) fails { Refusal }
+
+  /// Lets no other call of this block write there. Only after a write of its own.
+  fn claim(key: [u8; 32]) fails { Refusal }
+}
+
+pub layer Storage.Live: Storage needs { Host } {
+  fn key(path: Path) -> [u8; 32] fails { Refusal } {
+    let out: [u8; 32] = [0; 32]
+    ok(SHA256, Host.sha256(path.bytes[0..path.len], mut out[..]))?
+    out
+  }
+
+  fn bytes(key: [u8; 32], mut out: [u8]) -> Option<u64> fails { Refusal } {
+    let length: u32 = 0
+    let code = Host.bytes(key[..], mut out, mut length)
+    if code == MISSING { return .None }
+    ok(BYTES, code)?
+    .Some(length.to_u64())
+  }
+
+  fn put_bytes(key: [u8; 32], data: [u8]) fails { Refusal } { ok(PUT_BYTES, Host.put_bytes(key[..], data))? }
+
+  fn number(key: [u8; 32]) -> Option<(I128, I128)> fails { Refusal } {
+    let base = i128(0)
+    let added = i128(0)
+    let has_base = false
+    let code = Host.number(key[..], 1, mut base, mut has_base, mut added)
+    if code == MISSING { return .None }
+    ok(NUMBER, code)?
+    .Some((base, added))
+  }
+
+  fn put_number(key: [u8; 32], base: I128, added: I128) fails { Refusal } { ok(PUT_NUMBER, Host.put_number(key[..], base, added))? }
+
+  fn remove(key: [u8; 32]) fails { Refusal } { ok(REMOVE, Host.remove(key[..]))? }
+
+  fn claim(key: [u8; 32]) fails { Refusal } { ok(SET_FLAGS, Host.set_flags(key[..], EXCLUSIVE))? }
+}
+
+/// Where something is kept: the name of the contract, the place of the field in it, and
+/// what tells it from others there. Each part has its length before it, as the official
+/// library writes it, so both keep the same things under the same keys.
+@derive(Copy)
+pub struct Path { pub bytes: [u8; 64], pub len: u64 }
+
+/// The names and places here are shorter than 62 bytes, and so their lengths are one byte.
+pub fn Path.of(contract: str, field: u8) -> Path {
+  let p = Path { bytes: [0; 64], len: 2 }
+  p.bytes[0] = (contract.len() + 1).to_u8()
+  p.bytes[1] = contract.len().to_u8()
+  for i in 0..contract.len() { p.bytes[2 + i] = contract.byte(i) }
+  p.len += contract.len()
+  p.under(field.to_u64())
+}
+
+pub fn Path.under(p: Path, n: u64) -> Path {
+  let part = Reply.new()
+  part.u64(n)
+  let out = p
+  out.bytes[p.len] = part.len.to_u8()
+  for i in 0..part.len { out.bytes[p.len + 1 + i] = part.bytes[i] }
+  out.len += 1 + part.len
+  out
+}
+
+/// A number that calls only add to, so any number of them fit in one block: the engine
+/// sums up what each of them adds.
+@derive(Copy)
+pub struct Sum { key: [u8; 32] }
+
+pub fn Sum.at(path: Path) -> Sum needs { Storage } fails { Refusal } { Sum { key: Storage.key(path)? } }
+
+/// Calls of one block cannot see each other pass the limit, so what is more than fits
+/// counts as the most that does.
+pub fn Sum.get(s: Sum) -> u64 needs { Storage } fails { Refusal } {
+  let (base, added) = Storage.number(s.key)? ?? return 0
+  let total = base.add(added) ?? fail Refusal.Overflow
+  total.to_u64_at_most()
+}
+
+pub fn Sum.add(s: Sum, n: u64) needs { Storage } fails { Refusal } {
+  if n == 0 { return () }
+  let (base, added) = Storage.number(s.key)? ?? (i128(0), i128(0))
+  let more = added.add(I128.of_u64(n)) ?? fail Refusal.Overflow
+  let _ = base.add(more) ?? fail Refusal.Overflow
+  Storage.put_number(s.key, base, more)?
+}
+
+/// Takes it away, and lets no other call of this block add to it.
+pub fn Sum.take(s: Sum) needs { Storage } fails { Refusal } {
+  Storage.remove(s.key)?
+  Storage.claim(s.key)?
+}
