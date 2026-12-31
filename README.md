@@ -26,7 +26,7 @@ The same trip with Flyby's own counter, on the same machine:
 | Fee to commit | 41,703 stroops | 53,050 stroops |
 | Fee to release | 10,648 stroops | 10,670 stroops |
 
-Both contracts have the functions, the bytes and the refusals of Flyby's own
+Both contracts have the functions, the record format and the refusals of Flyby's own
 counter, so Flyby's tools use them without a change.
 
 | Folder | What it holds |
